@@ -1,6 +1,5 @@
 # Clave
 
-[![crates.io](https://img.shields.io/badge/crates.io-clave-1.0.0-orange)](https://crates.io/crates/clave)
 [![license](https://img.shields.io/badge/license-MIT-blue)](https://opensource.org/licenses/MIT)
 [![msrv](https://img.shields.io/badge/MSRV-1.88-blueviolet)](https://blog.rust-lang.org/2025/08/07/Rust-1.88.0.html)
 [![unsafe](https://img.shields.io/badge/unsafe-forbidden-success)](https://doc.rust-lang.org/stable/reference/attributes/type_system.html)
