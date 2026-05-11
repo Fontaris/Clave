@@ -1,0 +1,98 @@
+[package]
+name = "clave"
+version = "1.0.0"
+description = "A modern, secure, high-performance JWT library with a clean API."
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/Alba/rust-jwt-clave"
+keywords = ["jwt", "token", "authentication", "jws", "jose"]
+categories = ["web-programming", "cryptography", "authentication"]
+rust-version = "1.88"
+authors = ["Alba"]
+exclude = ["benches/", "performanceTest/"]
+
+[features]
+default = ["rust-crypto"]
+rust-crypto = [
+    "dep:hmac", "dep:sha2",
+    "dep:ed25519-dalek",
+    "dep:p256", "dep:p384", "dep:k256",
+    "dep:elliptic-curve",
+    "dep:rsa",
+    "dep:blake2b_simd", "dep:subtle",
+    "dep:hkdf",
+]
+jwe = [
+    "rust-crypto",
+    "dep:aes-gcm", "dep:aes",
+    "dep:sha1", "dep:generic-array",
+]
+aws-lc = ["dep:aws-lc-rs"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+zeroize = { version = "1", features = ["derive"] }
+thiserror = "2"
+rand_core = { version = "0.6", features = ["getrandom"] }
+hex = "0.4"
+
+# AWS-LC crypto backend (FIPS-grade)
+aws-lc-rs = { version = "1.15", optional = true }
+
+# HMAC + SHA
+hmac = { version = "0.12", optional = true }
+sha2 = { version = "0.10", optional = true, features = ["oid"] }
+
+# Ed25519
+ed25519-dalek = { version = "2", optional = true, features = ["pkcs8", "rand_core"] }
+
+# ECDSA + ECDH (JWE)
+p256 = { version = "0.13", optional = true, features = ["ecdsa", "ecdh", "pkcs8"] }
+p384 = { version = "0.13", optional = true, features = ["ecdsa", "ecdh", "pkcs8"] }
+k256 = { version = "0.13", optional = true, features = ["ecdsa", "ecdh", "pkcs8"] }
+elliptic-curve = { version = "0.13", optional = true, features = ["pkcs8", "sec1"] }
+
+# RSA — PKCS1v15 + PSS padding
+rsa = { version = "0.9", optional = true }
+
+# BLAKE2b (keyed MAC mode)
+blake2b_simd = { version = "1", optional = true }
+subtle = { version = "2", optional = true }
+
+# HKDF (salted key derivation)
+hkdf = { version = "0.12", optional = true }
+
+# AES-GCM content encryption (JWE)
+aes-gcm = { version = "0.10", optional = true }
+aes = { version = "0.8", optional = true }
+
+# SHA-1 for RSA-OAEP (JWE)
+sha1 = { version = "0.10", optional = true }
+
+# generic-array (needed to avoid deprecated re-export warnings)
+generic-array = { version = "0.14", optional = true }
+
+[dev-dependencies]
+serde_json = "1"
+rand_core = { version = "0.6", features = ["getrandom"] }
+rsa = { version = "0.9" }
+p256 = { version = "0.13", features = ["ecdsa", "ecdh", "pkcs8"] }
+p384 = { version = "0.13", features = ["ecdsa", "ecdh", "pkcs8"] }
+k256 = { version = "0.13", features = ["ecdsa", "ecdh", "pkcs8"] }
+criterion = "0.5"
+
+[[bench]]
+name = "jwt_bench"
+harness = false
+
+[[test]]
+name = "jwe"
+required-features = ["jwe"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = ["js"] }
+web-time = "1"
+
+
