@@ -30,8 +30,11 @@ macro_rules! impl_evk {
     };
 }
 
+#[cfg(feature = "rust-crypto")]
 impl_evk!(p256::ecdsa::VerifyingKey);
+#[cfg(feature = "rust-crypto")]
 impl_evk!(p384::ecdsa::VerifyingKey);
+#[cfg(feature = "rust-crypto")]
 impl_evk!(k256::ecdsa::VerifyingKey);
 
 // ============================================================
@@ -177,8 +180,11 @@ pub(crate) fn public_key_to_jwk(alg: &str, key: &[u8], kid: Option<&str>) -> Res
             #[cfg(not(feature = "rust-crypto"))]
             { Err(Error::UnsupportedAlgorithm(alg.into())) }
         }
+        #[cfg(feature = "rust-crypto")]
         "ES256" => ec_pub_jwk::<p256::ecdsa::VerifyingKey>(key, "P-256", alg, kid),
+        #[cfg(feature = "rust-crypto")]
         "ES384" => ec_pub_jwk::<p384::ecdsa::VerifyingKey>(key, "P-384", alg, kid),
+        #[cfg(feature = "rust-crypto")]
         "ES256K" => ec_pub_jwk::<k256::ecdsa::VerifyingKey>(key, "secp256k1", alg, kid),
         "EdDSA" => {
             let mut map = serde_json::Map::new();
@@ -240,8 +246,11 @@ pub(crate) fn public_key_from_jwk(alg: &str, jwk: &serde_json::Value) -> Result<
             #[cfg(not(feature = "rust-crypto"))]
             { Err(Error::UnsupportedAlgorithm(alg.into())) }
         }
+        #[cfg(feature = "rust-crypto")]
         "ES256" => ec_pub_from_jwk::<p256::ecdsa::VerifyingKey>(jwk, kid),
+        #[cfg(feature = "rust-crypto")]
         "ES384" => ec_pub_from_jwk::<p384::ecdsa::VerifyingKey>(jwk, kid),
+        #[cfg(feature = "rust-crypto")]
         "ES256K" => ec_pub_from_jwk::<k256::ecdsa::VerifyingKey>(jwk, kid),
         "EdDSA" => {
             #[cfg(feature = "rust-crypto")] {

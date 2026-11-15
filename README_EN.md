@@ -6,7 +6,7 @@
 
 > 📖 [中文版](README.md)
 
-**Clave** (Spanish for "key") is a modern, secure, high-performance JWT library for Rust. **Algorithm mistakes are caught at compile time**, not at runtime.
+**Clave** (Spanish for "key") is a modern, secure, high-performance JWT library for Rust. Key types identify algorithms; incoming token algorithms are checked at runtime.
 
 ---
 
@@ -21,13 +21,13 @@
 | **JWK** | JWK Set (`JwkSet`) automatic key resolution + JWK import/export |
 | **JWK Thumbprint** | RFC 7638 + auto-derived `kid` |
 | **PEM** | PEM encoding/decoding for all key types |
-| **Salted Keys** | HKDF-derived signer/verifier key separation |
+| **Salted Keys** | HKDF salt-derived shared keys (no verifier-only security boundary) |
 | **HKDF Derivation** | Password-to-key derivation |
 | **Algorithm Whitelist** | Restrict accepted algorithms to prevent confusion attacks |
 | **Custom Validator** | `.validate()` hook for arbitrary claims checks |
 | **Compile-Time Safety** | Algorithm encoded in key type parameter |
 | **Zeroize on Drop** | Secret keys zeroed in memory on scope exit |
-| **FIPS Compliant** | AWS-LC crypto backend (**optional feature**) |
+| **Optional AWS-LC** | AWS-LC crypto backend (**optional feature**) |
 | **No unsafe** | `#![forbid(unsafe_code)]` |
 | **Anti-Replay** | nonce / max_age / reject_before |
 
@@ -45,16 +45,16 @@ clave = "1.0"
 ```rust
 use clave::prelude::*;
 
-let key = SharedKey::<Hs256>::from(b"my-secret-key-32-bytes!");
+let key = SharedKey::<Hs256>::from(b"example-only-key-at-least-32-bytes!");
 
 let token = Token::issue(
-    ClaimBuilder::expires_in(3600).subject("user:42").issuer("myapp"),
+    ClaimBuilder::new().expires_in(3600).subject("user:42").issuer("myapp"),
 ).sign(&key).unwrap();
 
 let claims = Token::verify(&token)
-    .key(&key)
+
     .issuer("myapp")
-    .accept::<NoClaims>()
+    .key(&key).accept::<NoClaims>()
     .unwrap();
 
 println!("Subject: {:?}", claims.claims().sub);
@@ -69,7 +69,7 @@ let secret = SecretKey::<Ed25519>::generate();
 let public = secret.public().unwrap();
 
 let token = Token::issue(
-    ClaimBuilder::expires_in(3600).subject("alice"),
+    ClaimBuilder::new().expires_in(3600).subject("alice"),
 ).sign(&secret).unwrap();
 
 Token::verify(&token).key(&public).accept::<NoClaims>().unwrap();
@@ -113,8 +113,8 @@ Token::verify(&token).key(&public).accept::<NoClaims>().unwrap();
 use clave::prelude::*;
 
 // Symmetric (with min key length check)
-let key = SharedKey::<Hs256>::from(b"32byte-secret-key!!!!!!!!");   // panics if too short
-let key = SharedKey::<Hs256>::from_bytes(b"32byte-secret-key!!!!!!!!")?; // returns Err
+let key = SharedKey::<Hs256>::from(b"example-only-key-at-least-32-bytes!");   // panics if too short
+let key = SharedKey::<Hs256>::from_bytes(b"example-only-key-at-least-32-bytes!")?; // returns Err
 
 // Random generation
 let key = SharedKey::<Hs256>::generate();     // 32 random bytes
@@ -160,7 +160,7 @@ let key = SharedKey::<Hs256>::from_password(b"password", b"salt");
 ```rust
 // Basic
 let token = Token::issue(
-    ClaimBuilder::expires_in(3600)
+    ClaimBuilder::new().expires_in(3600)
         .subject("user:42")
         .issuer("myapp")
         .audience("api.example.com")
@@ -186,35 +186,35 @@ let token = Token::issue(
 ### Claims Validation
 
 ```rust
-let result = Token::verify(&token).key(&key)
+let result = Token::verify(&token)
     .issuer("myapp")                        // validate iss
     .subject("user:42")                     // validate sub
     .audience("api")                        // validate aud (single)
     .audiences(["web", "mobile"])           // validate aud (any match)
     .nonce("expected")                      // validate nonce
     .key_id("my-key-1")                     // validate kid
-    .accept::<NoClaims>()?;
+    .key(&key).accept::<NoClaims>()?;
 ```
 
 ### Time Validation
 
 ```rust
-Token::verify(&token).key(&key)
+Token::verify(&token)
     .leeway(120)                            // clock drift tolerance (default 60s)
     .reject_before(1700000000)              // reject tokens issued before this time
     .max_age(600)                           // reject tokens older than 10 min
     .require_exp(true)                      // require exp (default true)
     .require_nbf(false)                     // require nbf (default false)
     .require_iat(true)                      // require iat (default false)
-    .accept::<NoClaims>()?;
+    .key(&key).accept::<NoClaims>()?;
 ```
 
 ### Algorithm Whitelist
 
 ```rust
-Token::verify(&token).key(&key)
+Token::verify(&token)
     .algorithms(&["HS256", "RS256"])
-    .accept::<NoClaims>()?;
+    .key(&key).accept::<NoClaims>()?;
 ```
 
 ### Custom Validator
@@ -247,13 +247,9 @@ Token::verify(&token).compat().key(&key).accept::<NoClaims>()?;  // third-party 
 ### `#![forbid(unsafe_code)]`
 Zero `unsafe` blocks in the entire crate.
 
-### Compile-Time Algorithm Safety
-Algorithm confusion attacks are impossible — the algorithm is part of the key type:
-
-```rust
-// Compile error! HS256 key can't verify an RS256 token
-Token::verify(&rs256_token).key(&hs256_key).accept::<NoClaims>()?;
-```
+### Algorithm checks
+Key types identify algorithms. JWTs are runtime strings: a mismatched token
+returns `Error::AlgorithmMismatch` at verification, not a compile error.
 
 ### Zeroize on Drop
 All key types implement `ZeroizeOnDrop` — secret bytes are overwritten in memory before deallocation.
@@ -262,19 +258,28 @@ All key types implement `ZeroizeOnDrop` — secret bytes are overwritten in memo
 `SharedKey::from_bytes()` returns `Err(WeakKey)` when the key is shorter than the algorithm's minimum.
 
 ### Salted Keys
+**Salted keys are symmetric key derivation, not asymmetric signatures or verifier-only authorization.**
+Every holder of the base key must be trusted to issue tokens. The signer salt is public
+in the JWT/JWS header, and a base-key holder can reconstruct the MAC key.
+Use Ed25519 private-key signing and public-key verification for separate trust domains.
+
+The `Salt::Signer` / `Salt::Verifier` names remain for API compatibility.
+The verifier label blocks accidental signing API use, not intentional forgery.
 
 ```rust
+use clave::prelude::*;
+
 let signer = SharedKey::<Hs256>::generate_with_salt();
-let verifier_salt = signer.verifier_salt().unwrap();  // one-way derivation
-
-let mut verifier = SharedKey::<Hs256>::from(signer.to_bytes());
-verifier.attach_salt(verifier_salt);
-
-let token = Token::issue(ClaimBuilder::expires_in(3600)).sign(&signer).unwrap();
-Token::verify(&token).key(&verifier).accept::<NoClaims>()?;
-// ✅ Verifier can verify
-// ❌ Verifier cannot forge
+let mut verifier = SharedKey::<Hs256>::from_bytes(signer.to_bytes()).unwrap();
+verifier.attach_salt(signer.verifier_salt().unwrap());
+let token = Token::issue(ClaimBuilder::new().expires_in(3600)).sign(&signer).unwrap();
+Token::verify(&token).key(&verifier).accept::<NoClaims>().unwrap();
 ```
+
+Verification binds the protected header salt to the configured salt before deriving the
+MAC key and checking the complete signature. Missing, wrong or malformed salts fail closed.
+This extension requires `rust-crypto`. JWK/resolver verification rejects salted tokens
+because resolved keys lack salt configuration. See [CHANGELOG.md](CHANGELOG.md) for migration.
 
 ---
 
@@ -337,14 +342,16 @@ println!("exp={:?}", claims.exp);
 
 ---
 
-## AWS-LC FIPS Backend (optional feature)
+## AWS-LC Backend (optional feature)
 
 ```toml
 [dependencies]
 clave = { version = "1.0", features = ["aws-lc"] }
 ```
 
-Automatically uses AWS-LC (AWS LibCrypto) for FIPS-compliant crypto. Supports HMAC / Ed25519 / ECDSA / RSA. Ideal for enterprise environments requiring **FIPS 140** compliance.
+AWS-LC is an optional backend. Enabling this feature alone does not establish FIPS compliance.
+
+No FIPS certification is claimed. Ordinary aws-lc-rs does not automatically provide a validated configuration; with default features, HMAC fast paths still use RustCrypto. Audit deployment requirements separately.
 
 ---
 
@@ -365,7 +372,7 @@ Clave's HMAC hot path bypasses the global crypto backend indirection (OnceLock +
 
 | Dimension | **clave** | jsonwebtoken | jwt-simple |
 |-----------|:---------:|:------------:|:----------:|
-| Algorithm safety | **Compile-time types** | Runtime strings ⚠️ | Runtime enums ⚠️ |
+| Algorithm safety | Key types + runtime token checks | Runtime strings ⚠️ | Runtime enums ⚠️ |
 | Algorithms | **14** | 10 | 8 |
 | JWE | ✅ | ❌ | ✅ |
 | JWK Set | ✅ | ❌ | ✅ |
@@ -373,7 +380,7 @@ Clave's HMAC hot path bypasses the global crypto backend indirection (OnceLock +
 | Salted Keys | ✅ | ❌ | ❌ |
 | HKDF Derivation | ✅ | ❌ | ❌ |
 | Zeroize | ✅ | ❌ | ❌ |
-| AWS-LC FIPS | ✅ | ❌ | ❌ |
+| AWS-LC | ✅ | ❌ | ❌ |
 | BLAKE2B | ✅ | ❌ | ❌ |
 | ES256K (secp256k1) | ✅ | ❌ | ❌ |
 | PS256/384/512 | ✅ | ✅ | ❌ |
@@ -390,7 +397,7 @@ Clave's HMAC hot path bypasses the global crypto backend indirection (OnceLock +
 |---------|-------------|:-------:|
 | `rust-crypto` | Pure Rust crypto backend (HMAC, Ed25519, ECDSA, RSA, BLAKE2b, HKDF) | ✅ |
 | `jwe` | JWE encryption/decryption (AES-KW, ECDH-ES, RSA-OAEP, AES-GCM) | ❌ |
-| `aws-lc` | AWS-LC crypto backend (FIPS-grade, takes priority over `rust-crypto`) | ❌ |
+| `aws-lc` | AWS-LC crypto backend (optional; not a FIPS compliance guarantee) | ❌ |
 
 ---
 

@@ -520,7 +520,9 @@ macro_rules! impl_rsa_sign_parsed {
     };
 }
 
+#[cfg(feature = "rust-crypto")]
 impl_rsa_sign_parsed!(rsa::pkcs1v15::SigningKey<D>, rsa_pkcs1v15_sign_parsed);
+#[cfg(feature = "rust-crypto")]
 impl_rsa_sign_parsed!(rsa::pss::SigningKey<D>, rsa_pss_sign_parsed);
 
 /// RSA verify with pre-parsed key.
@@ -539,7 +541,9 @@ macro_rules! impl_rsa_verify_parsed {
     };
 }
 
+#[cfg(feature = "rust-crypto")]
 impl_rsa_verify_parsed!(rsa::pkcs1v15::VerifyingKey<D>, rsa::pkcs1v15::Signature, rsa_pkcs1v15_verify_parsed);
+#[cfg(feature = "rust-crypto")]
 impl_rsa_verify_parsed!(rsa::pss::VerifyingKey<D>, rsa::pss::Signature, rsa_pss_verify_parsed);
 
 macro_rules! impl_rsa_sign {
@@ -615,6 +619,9 @@ fn rsa_public_key(secret_key: &[u8]) -> Result<Vec<u8>> {
 #[cfg(feature = "rust-crypto")]
 pub(crate) fn blake2b_sign(key: &[u8], data: &[u8]) -> Result<Vec<u8>> {
     use blake2b_simd;
+    if key.len() > 64 {
+        return Err(Error::InvalidKeyFormat("BLAKE2B key exceeds 64 bytes".into()));
+    }
     let hash = blake2b_simd::Params::new()
         .key(key)
         .hash(data);
@@ -624,6 +631,9 @@ pub(crate) fn blake2b_sign(key: &[u8], data: &[u8]) -> Result<Vec<u8>> {
 #[cfg(feature = "rust-crypto")]
 pub(crate) fn blake2b_verify(key: &[u8], data: &[u8], tag: &[u8]) -> Result<()> {
     use subtle::ConstantTimeEq;
+    if key.len() > 64 {
+        return Err(Error::InvalidKeyFormat("BLAKE2B key exceeds 64 bytes".into()));
+    }
     let hash = blake2b_simd::Params::new()
         .key(key)
         .hash(data);

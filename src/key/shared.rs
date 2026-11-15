@@ -28,6 +28,9 @@ impl<A: Algorithm> SharedKey<A> {
         if raw.len() < A::min_key_len() {
             return Err(Error::WeakKey);
         }
+        if raw.len() > 255 * 32 || (A::kind() == crate::alg::AlgorithmKind::Blake2b && raw.len() > 64) {
+            return Err(Error::InvalidKeyFormat("symmetric key exceeds supported length".into()));
+        }
         Ok(())
     }
 
@@ -84,11 +87,13 @@ impl<A: Algorithm> SharedKey<A> {
     /// Derive the verifier salt from the current signer salt.
     ///
     /// Returns `None` if no signer salt is attached. The verifier salt
-    /// can verify tokens but **cannot** forge new ones.
+    /// identifies the expected signer salt; it is NOT a verifier-only security
+    /// boundary. Every holder of the base key can forge tokens.
     #[cfg(feature = "rust-crypto")]
     pub fn verifier_salt(&self) -> Option<Salt> {
         match self.salt.as_ref()? {
-            Salt::Signer(bytes) => Some(Salt::Verifier(salt::derive_verifier_salt(bytes))),
+            Salt::Signer(bytes) if bytes.len() <= 255 * 32 => Some(Salt::Verifier(salt::derive_verifier_salt(bytes))),
+            Salt::Signer(_) => None,
             Salt::Verifier(_) => None,
         }
     }

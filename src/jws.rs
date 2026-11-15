@@ -19,7 +19,6 @@ use base64::Engine;
 use serde::{Serialize, Deserialize, Serializer, Deserializer};
 use serde::de::DeserializeOwned;
 
-use crate::crypto;
 use crate::error::{Error, Result};
 use crate::header::Header;
 use crate::key::{CanSign, CanVerify};
@@ -92,11 +91,15 @@ impl<T: DeserializeOwned> Jws<T> {
             });
         }
 
+        if let Some(expected) = key.kid()
+            && header.kid.as_deref() != Some(expected) {
+            return Err(Error::KeyIdMismatch);
+        }
+
         // Verify signature
         let signing_input = format!("{}.{}", parts[0], parts[1]);
         let sig = b64dec(parts[2])?;
-        let backend = crypto::backend()?;
-        backend.verify(key.alg_name(), key.key_bytes(), signing_input.as_bytes(), &sig)?;
+        key.verify_data_with_salt(signing_input.as_bytes(), &sig, header.salt.as_deref())?;
 
         // Decode payload
         let payload_bytes = b64dec(parts[1])?;
@@ -143,15 +146,12 @@ impl JwsRaw {
             header.kid = Some(kid.into());
         }
 
+        header.salt = key.header_salt_b64();
         let encoded_header = b64enc(&serde_json::to_vec(&header)?);
         let encoded_payload = b64enc(payload);
         let signing_input = format!("{encoded_header}.{encoded_payload}");
 
-        let backend = crypto::backend()?;
-        #[cfg(feature = "rust-crypto")]
-        let sig = backend.sign_with(alg_name, key.key_bytes(), key.as_parsed(), signing_input.as_bytes())?;
-        #[cfg(not(feature = "rust-crypto"))]
-        let sig = backend.sign(alg_name, key.key_bytes(), signing_input.as_bytes())?;
+        let sig = key.sign_data(signing_input.as_bytes())?;
 
         Ok(format!("{signing_input}.{}", b64enc(&sig)))
     }
@@ -182,14 +182,15 @@ impl JwsRaw {
             });
         }
 
+        if let Some(expected) = key.kid()
+            && header.kid.as_deref() != Some(expected) {
+            return Err(Error::KeyIdMismatch);
+        }
+
         // Verify signature (with pre-parsed key if available)
         let signing_input = format!("{}.{}", parts[0], parts[1]);
         let sig = b64dec(parts[2])?;
-        let backend = crypto::backend()?;
-        #[cfg(feature = "rust-crypto")]
-        { backend.verify_with(key.alg_name(), key.key_bytes(), key.as_parsed(), signing_input.as_bytes(), &sig)?; }
-        #[cfg(not(feature = "rust-crypto"))]
-        { backend.verify(key.alg_name(), key.key_bytes(), signing_input.as_bytes(), &sig)?; }
+        key.verify_data_with_salt(signing_input.as_bytes(), &sig, header.salt.as_deref())?;
 
         // Decode payload
         let payload = b64dec(parts[1])?;

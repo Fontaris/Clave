@@ -70,7 +70,15 @@ pub trait CanVerify {
         std::borrow::Cow::Borrowed(self.key_bytes())
     }
 
-    /// Verify `signature` over `data` directly — default goes through global backend.
+    /// Verify with the protected salt header. The default rejects unsupported salts.
+    fn verify_data_with_salt(&self, data: &[u8], signature: &[u8], salt: Option<&str>) -> Result<()> {
+        if salt.is_some() {
+            return Err(crate::error::Error::HeaderValidation("salt is not supported by this key".into()));
+        }
+        self.verify_data(data, signature)
+    }
+
+    /// Verify signature over data directly — default goes through global backend.
     /// Override for symmetric keys to bypass backend indirection.
     fn verify_data(&self, data: &[u8], signature: &[u8]) -> Result<()> {
         let backend = crate::crypto::backend()?;
@@ -126,7 +134,23 @@ macro_rules! impl_sign {
 
             /// Direct HMAC/BLAKE2B sign — bypasses global backend indirection.
             fn sign_data(&self, data: &[u8]) -> Result<Vec<u8>> {
+                if self.salt.as_ref().is_some_and(|salt| salt.as_bytes().len() > 255 * 32) {
+                    return Err(crate::error::Error::InvalidKeyFormat("salt exceeds supported length".into()));
+                }
+                if matches!(self.salt, Some(Salt::Verifier(_))) {
+                    return Err(crate::error::Error::InvalidKeyFormat("verifier-labelled key cannot sign; use asymmetric keys for security isolation".into()));
+                }
+                #[cfg(not(feature = "rust-crypto"))]
+                if self.salt.is_some() {
+                    return Err(crate::error::Error::InvalidKeyFormat("salted keys require rust-crypto".into()));
+                }
+                #[cfg(not(feature = "rust-crypto"))]
+                {
+                    return crate::crypto::backend()?.sign(<$alg as Algorithm>::name(), &self.inner, data);
+                }
+                #[cfg(feature = "rust-crypto")]
                 let key = CanSign::effective_key_bytes(self);
+                #[cfg(feature = "rust-crypto")]
                 match <$alg as Algorithm>::kind() {
                     AlgorithmKind::Hs256 => crate::crypto::hmac_sign_256(&key, data),
                     AlgorithmKind::Hs384 => crate::crypto::hmac_sign_384(&key, data),
@@ -163,18 +187,71 @@ macro_rules! impl_verify {
             /// Override with salt-aware key derivation for HMAC/BLAKE2B verification.
             #[cfg(feature = "rust-crypto")]
             fn effective_key_bytes(&self) -> std::borrow::Cow<'_, [u8]> {
-                use crate::key::salt::derive_verification_key;
                 use crate::key::salt::derive_signing_key;
                 match self.salt.as_ref() {
-                    Some(Salt::Verifier(salt_bytes)) => std::borrow::Cow::Owned(derive_verification_key(&self.inner, salt_bytes)),
+                    // A verifier needs the token's signer salt; see verify_data_with_salt.
+                    Some(Salt::Verifier(_)) => std::borrow::Cow::Borrowed(&self.inner),
                     Some(Salt::Signer(salt_bytes)) => std::borrow::Cow::Owned(derive_signing_key(&self.inner, salt_bytes)),
                     None => std::borrow::Cow::Borrowed(&self.inner),
                 }
             }
 
+            fn verify_data_with_salt(&self, data: &[u8], signature: &[u8], header_salt: Option<&str>) -> Result<()> {
+                match (self.salt.as_ref(), header_salt) {
+                    (None, None) => self.verify_data(data, signature),
+                    (Some(configured), Some(encoded)) => {
+                        #[cfg(feature = "rust-crypto")]
+                        {
+                            use base64::Engine as _;
+                            // Bound untrusted input before decoding and deriving.
+                            if configured.as_bytes().len() > 255 * 32
+                                || encoded.len() != (configured.as_bytes().len() * 8).div_ceil(6) {
+                                return Err(crate::error::Error::InvalidSignature);
+                            }
+                            let salt = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(encoded)?;
+                            use subtle::ConstantTimeEq;
+                            let expected = match configured {
+                                Salt::Signer(bytes) => bytes.as_slice().ct_eq(salt.as_slice()),
+                                Salt::Verifier(bytes) => bytes.as_slice().ct_eq(
+                                    crate::key::salt::derive_verifier_salt(&salt).as_slice()),
+                            };
+                            if !bool::from(expected) {
+                                return Err(crate::error::Error::InvalidSignature);
+                            }
+                            let effective = zeroize::Zeroizing::new(
+                                crate::key::salt::derive_signing_key(&self.inner, &salt));
+                            let derived = SharedKey::<$alg>::from_bytes(&effective)?;
+                            derived.verify_data(data, signature)
+                        }
+                        #[cfg(not(feature = "rust-crypto"))]
+                        {
+                            let _ = (configured, encoded);
+                            Err(crate::error::Error::InvalidKeyFormat("salted keys require rust-crypto".into()))
+                        }
+                    }
+                    _ => Err(crate::error::Error::InvalidSignature),
+                }
+            }
+
             /// Direct HMAC/BLAKE2B verify — bypasses global backend indirection.
             fn verify_data(&self, data: &[u8], signature: &[u8]) -> Result<()> {
+                if self.salt.as_ref().is_some_and(|salt| salt.as_bytes().len() > 255 * 32) {
+                    return Err(crate::error::Error::InvalidKeyFormat("salt exceeds supported length".into()));
+                }
+                if matches!(self.salt, Some(Salt::Verifier(_))) {
+                    return Err(crate::error::Error::InvalidKeyFormat("verifier salt requires the token salt header".into()));
+                }
+                #[cfg(not(feature = "rust-crypto"))]
+                if self.salt.is_some() {
+                    return Err(crate::error::Error::InvalidKeyFormat("salted keys require rust-crypto".into()));
+                }
+                #[cfg(not(feature = "rust-crypto"))]
+                {
+                    return crate::crypto::backend()?.verify(<$alg as Algorithm>::name(), &self.inner, data, signature);
+                }
+                #[cfg(feature = "rust-crypto")]
                 let key = CanVerify::effective_key_bytes(self);
+                #[cfg(feature = "rust-crypto")]
                 match <$alg as Algorithm>::kind() {
                     AlgorithmKind::Hs256 => crate::crypto::hmac_verify_256(&key, data, signature),
                     AlgorithmKind::Hs384 => crate::crypto::hmac_verify_384(&key, data, signature),

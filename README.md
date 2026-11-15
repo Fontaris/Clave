@@ -7,7 +7,7 @@
 
 > 📖 [English version](README_EN.md)
 
-**Clave**（西班牙语"钥匙"）是一个现代、安全、高性能的 Rust JWT 库。**算法错误在编译期就被捕获**，而非运行时。
+**Clave**（西班牙语"钥匙"）是一个现代、安全、高性能的 Rust JWT 库。密钥类型标记算法；收到 JWT 后，在运行时检查其算法是否与密钥匹配。
 
 ---
 
@@ -22,13 +22,13 @@
 | **JWK** | JWK Set (`JwkSet`) 自动密钥解析 + JWK 导入/导出 |
 | **JWK 指纹** | RFC 7638 Thumbprint + 自动派生 `kid` |
 | **PEM** | 所有密钥类型 PEM 编解码 |
-| **Salted Keys** | HKDF 派生签名/验签分离密钥（验签方无法伪造令牌） |
+| **Salted Keys** | HKDF 盐派生共享密钥（不提供签发/验签权限隔离） |
 | **HKDF 密码派生** | 从密码 + 盐派生对称密钥 |
 | **算法白名单** | 限制接受哪些算法，防止混淆攻击 |
 | **自定义 Claims 校验** | `.validate()` 方法注入任意校验逻辑 |
-| **编译期安全** | 算法编码在密钥泛型参数中，传错无法编译 |
+| **编译期安全** | 密钥算法由类型指定，令牌算法在验签时检查 |
 | **Zeroize 擦除** | 所有密钥离开作用域自动覆写内存 |
-| **FIPS 合规** | AWS-LC 加密后端（**可选 feature**） |
+| **可选 AWS-LC 后端** | AWS-LC 加密后端（**可选 feature**） |
 | **无 unsafe** | `#![forbid(unsafe_code)]` |
 | **防重放** | nonce / max_age / reject_before |
 
@@ -46,16 +46,16 @@ clave = "1.0"
 ```rust
 use clave::prelude::*;
 
-let key = SharedKey::<Hs256>::from(b"my-secret-key-32-bytes!");
+let key = SharedKey::<Hs256>::from(b"example-only-key-at-least-32-bytes!");
 
 let token = Token::issue(
-    ClaimBuilder::expires_in(3600).subject("user:42").issuer("myapp"),
+    ClaimBuilder::new().expires_in(3600).subject("user:42").issuer("myapp"),
 ).sign(&key).unwrap();
 
 let claims = Token::verify(&token)
-    .key(&key)
+
     .issuer("myapp")
-    .accept::<NoClaims>()
+    .key(&key).accept::<NoClaims>()
     .unwrap();
 
 println!("Subject: {:?}", claims.claims().sub);
@@ -70,7 +70,7 @@ let secret = SecretKey::<Ed25519>::generate();
 let public = secret.public().unwrap();
 
 let token = Token::issue(
-    ClaimBuilder::expires_in(3600).subject("alice"),
+    ClaimBuilder::new().expires_in(3600).subject("alice"),
 ).sign(&secret).unwrap();
 
 Token::verify(&token).key(&public).accept::<NoClaims>().unwrap();
@@ -114,8 +114,8 @@ Token::verify(&token).key(&public).accept::<NoClaims>().unwrap();
 use clave::prelude::*;
 
 // 对称密钥（自动检查最小长度）
-let key = SharedKey::<Hs256>::from(b"32byte-secret-key!!!!!!!!");   // 不足则 panic
-let key = SharedKey::<Hs256>::from_bytes(b"32byte-secret-key!!!!!!!!")?; // 不足返回 Err
+let key = SharedKey::<Hs256>::from(b"example-only-key-at-least-32-bytes!");   // 不足则 panic
+let key = SharedKey::<Hs256>::from_bytes(b"example-only-key-at-least-32-bytes!")?; // 不足返回 Err
 
 // 随机生成
 let key = SharedKey::<Hs256>::generate();     // 32 随机字节
@@ -147,10 +147,10 @@ let pub_key = PublicKey::<Rs256>::from_components(n_b64, e_b64)?;
 let (n, e) = pub_key.to_components()?;
 ```
 
-### HKDF 密码派生
+### HKDF 密钥派生
 
 ```rust
-// 从密码 + 盐派生 32 字节 HS256 密钥
+// 仅示意：生产环境输入必须有足够熵；HKDF 不是抗口令暴力破解的 KDF
 let key = SharedKey::<Hs256>::from_password(b"password", b"salt");
 // HKDF-SHA256, info = "clave-jwt-key:HS256"
 ```
@@ -162,7 +162,7 @@ let key = SharedKey::<Hs256>::from_password(b"password", b"salt");
 ```rust
 // 基础签发
 let token = Token::issue(
-    ClaimBuilder::expires_in(3600)
+    ClaimBuilder::new().expires_in(3600)
         .subject("user:42")
         .issuer("myapp")
         .audience("api.example.com")
@@ -188,45 +188,45 @@ let token = Token::issue(
 ### 声明校验
 
 ```rust
-let result = Token::verify(&token).key(&key)
+let result = Token::verify(&token)
     .issuer("myapp")                        // 校验 iss
     .subject("user:42")                     // 校验 sub
     .audience("api")                        // 校验 aud（单个）
     .audiences(["web", "mobile"])           // 校验 aud（任意匹配）
     .nonce("expected")                      // 校验 nonce
     .key_id("my-key-1")                     // 校验 kid
-    .accept::<NoClaims>()?;
+    .key(&key).accept::<NoClaims>()?;
 ```
 
 ### 时间校验
 
 ```rust
-Token::verify(&token).key(&key)
+Token::verify(&token)
     .leeway(120)                            // 时钟偏差容忍（默认 60s）
     .reject_before(1700000000)              // 拒绝此时间前签发的令牌
     .max_age(600)                           // 拒绝超过 10 分钟的令牌
     .require_exp(true)                      // 必须含 exp（默认 true）
     .require_nbf(false)                     // 必须含 nbf（默认 false）
     .require_iat(true)                      // 必须含 iat（默认 false）
-    .accept::<NoClaims>()?;
+    .key(&key).accept::<NoClaims>()?;
 ```
 
 ### 算法白名单
 
 ```rust
-Token::verify(&token).key(&key)
+Token::verify(&token)
     .algorithms(&["HS256", "RS256"])        // 只接受这两种算法
-    .accept::<NoClaims>()?;
+    .key(&key).accept::<NoClaims>()?;
 ```
 
 ### Headers 校验
 
 ```rust
-Token::verify(&token).key(&key)
+Token::verify(&token)
     .require_typ("JWT")                     // 校验 typ
     .require_cty("JWT")                     // 校验 cty
     .forbid_crit()                          // 拒绝 crit 扩展头
-    .accept::<NoClaims>()?;
+    .key(&key).accept::<NoClaims>()?;
 ```
 
 ### 自定义 Claims 校验
@@ -264,13 +264,9 @@ Token::verify(&token).compat().key(&key).accept::<NoClaims>()?;
 ### `#![forbid(unsafe_code)]`
 整个 crate 零 `unsafe` 代码。
 
-### 编译期算法安全
-算法编码在密钥类型参数中，混淆攻击在编译期即被阻止：
-
-```rust
-// 编译错误！HS256 密钥不能验证 RS256 令牌
-Token::verify(&rs256_token).key(&hs256_key).accept::<NoClaims>()?;
-```
+### 算法检查
+密钥类型固定其算法。令牌是运行时字符串，传入不匹配算法的令牌会返回
+`Error::AlgorithmMismatch`，并非编译错误。
 
 ### Zeroize 自动擦除
 所有密钥类型实现 `ZeroizeOnDrop`，离开作用域时自动覆写内存中的密钥数据。
@@ -279,20 +275,28 @@ Token::verify(&rs256_token).key(&hs256_key).accept::<NoClaims>()?;
 `SharedKey::from_bytes()` 在密钥长度不足算法要求时返回 `Err(WeakKey)`。
 
 ### Salted Keys
-对称密钥签名/验签密钥分离，HKDF 派生，验签方无法伪造令牌：
+**这是共享密钥派生，不是非对称签名，也不能把验签方限制为“只能验签”。**
+所有持有原始共享密钥的节点，都必须被信任有签发能力。签名 salt 在 JWT/JWS
+头部公开；持有共享密钥者可以重建 MAC 密钥。需要真正的权限隔离时，请使用
+上面的 Ed25519 私钥签发、公钥验签方案。
+
+`Salt::Signer` / `Salt::Verifier` 名称为兼容旧 API 保留。
+Verifier 标记仅阻止误用签发 API，不是密码学安全边界。
 
 ```rust
+use clave::prelude::*;
+
 let signer = SharedKey::<Hs256>::generate_with_salt();
-let verifier_salt = signer.verifier_salt().unwrap();  // 单向派生
-
-let mut verifier = SharedKey::<Hs256>::from(signer.to_bytes());
-verifier.attach_salt(verifier_salt);
-
-let token = Token::issue(ClaimBuilder::expires_in(3600)).sign(&signer).unwrap();
-Token::verify(&token).key(&verifier).accept::<NoClaims>()?;
-// ✅ 验证方可以验签
-// ❌ 验证方无法伪造签名
+let mut verifier = SharedKey::<Hs256>::from_bytes(signer.to_bytes()).unwrap();
+verifier.attach_salt(signer.verifier_salt().unwrap());
+let token = Token::issue(ClaimBuilder::new().expires_in(3600)).sign(&signer).unwrap();
+Token::verify(&token).key(&verifier).accept::<NoClaims>().unwrap();
 ```
+
+验签时先检查头部 salt 是否匹配已配置 salt，再派生 MAC 密钥并校验完整签名。
+缺少、错误或非法 salt 均拒绝；不回退到原始密钥。
+此扩展需要 `rust-crypto`，且不支持 JWK/resolver 路径；该路径明确拒绝带 salt 的令牌。
+升级影响见 [CHANGELOG.md](CHANGELOG.md)。
 
 ---
 
@@ -360,14 +364,14 @@ println!("exp={:?}", claims.exp);
 
 ---
 
-## AWS-LC FIPS 后端（可选 feature）
+## AWS-LC 后端（可选 feature）
 
 ```toml
 [dependencies]
 clave = { version = "1.0", features = ["aws-lc"] }
 ```
 
-启用后自动使用 AWS-LC（AWS LibCrypto）作为加密后端，支持 HMAC / Ed25519 / ECDSA / RSA，适合需要 **FIPS 合规**的企业环境。
+启用普通 AWS-LC 依赖不等于 FIPS 合规。本项目未承诺经过认证的 FIPS 配置；默认功能同时启用时，HMAC 直通路径仍使用 RustCrypto。部署方必须单独审查算法、模块配置与认证要求。
 
 ---
 
@@ -388,7 +392,7 @@ clave 的 HMAC 直通优化绕过全局 backend 间接调用（OnceLock + vtable
 
 | 维度 | **clave** | jsonwebtoken | jwt-simple |
 |------|:---------:|:------------:|:----------:|
-| 算法安全 | **编译期类型** ❌不可能 | 运行时字符串 ⚠️ | 运行时枚举 ⚠️ |
+| 算法安全 | 类型标记 + 运行时算法检查 | 运行时字符串 ⚠️ | 运行时枚举 ⚠️ |
 | 算法数量 | **14** | 10 | 8 |
 | JWE | ✅ | ❌ | ✅ |
 | JWK Set | ✅ | ❌ | ✅ |
@@ -396,7 +400,7 @@ clave 的 HMAC 直通优化绕过全局 backend 间接调用（OnceLock + vtable
 | Salted Keys | ✅ | ❌ | ❌ |
 | HKDF 派生 | ✅ | ❌ | ❌ |
 | Zeroize 擦除 | ✅ | ❌ | ❌ |
-| AWS-LC FIPS | ✅ | ❌ | ❌ |
+| AWS-LC | ✅ | ❌ | ❌ |
 | BLAKE2B | ✅ | ❌ | ❌ |
 | ES256K (secp256k1) | ✅ | ❌ | ❌ |
 | PS256/384/512 | ✅ | ✅ | ❌ |
@@ -413,7 +417,7 @@ clave 的 HMAC 直通优化绕过全局 backend 间接调用（OnceLock + vtable
 |---------|------|:---:|
 | `rust-crypto` | 纯 Rust 加密后端（HMAC、Ed25519、ECDSA、RSA、BLAKE2b、HKDF） | ✅ |
 | `jwe` | JWE 加密/解密（AES-KW、ECDH-ES、RSA-OAEP、AES-GCM） | ❌ |
-| `aws-lc` | AWS-LC 加密后端（FIPS 级，优先于 `rust-crypto`） | ❌ |
+| `aws-lc` | AWS-LC 加密后端（可选；不自动提供 FIPS 合规） | ❌ |
 
 ---
 

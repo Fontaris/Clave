@@ -1,27 +1,13 @@
 use rand_core::RngCore;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-/// Salt attached to a symmetric key to separate signing and verification
-/// capabilities.
-///
-/// # Why Salted Keys?
-///
-/// Symmetric keys (HS256/HS384/HS512/BLAKE2B) use the same key for both
-/// signing and verification. If a verifier's key store is compromised
-/// (e.g. CDN config leak, misconfigured object storage), the attacker
-/// can forge arbitrary tokens.
-///
-/// Salted keys solve this:
-/// - The **signer** holds `Salt::Signer(salt_bytes)` and can both sign and verify
-/// - The **verifier** holds `Salt::Verifier(derived)` and can only verify
-/// - Tokens carry the signer salt in the `salt` JWT header
-/// - The verifier salt cannot be used to forge tokens
-///
-/// Generate a salted key with [`SharedKey::generate_with_salt`](crate::key::SharedKey::generate_with_salt) and
-/// distribute the verifier salt via [`SharedKey::verifier_salt`](crate::key::SharedKey::verifier_salt).
+/// Salt for symmetric key derivation, NOT a signing/verification security boundary.
+/// Anyone holding the shared base key and a token can derive its MAC key.
+/// Use SecretKey/PublicKey (for example Ed25519) for verifier-only trust domains.
+/// The variant names remain for source compatibility.
 #[derive(Debug, Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub enum Salt {
-    /// Signer salt — kept secret by the token issuer.
+    /// Public derivation salt, carried in the protected token header.
     ///
     /// Tokens created with this salt include the salt value in the
     /// `salt` JWT header so the verifier can validate it.
@@ -29,8 +15,8 @@ pub enum Salt {
     /// Verifier salt — derived from the signer salt and distributed
     /// to token verifiers.
     ///
-    /// A verifier holding only the verifier salt can check token
-    /// authenticity but **cannot forge** new tokens.
+    /// A verifier also holds the shared base key. This label prevents accidental
+    /// use of the signing API, but does not prevent intentional forgery.
     Verifier(Vec<u8>),
 }
 
@@ -68,9 +54,9 @@ impl Salt {
 
 /// Derive a verifier salt from a signer salt using HKDF-SHA256.
 ///
-/// The verifier salt is computed as `HKDF-SHA256(signer_salt, info="clave-verify")`.
-/// This one-way derivation ensures that a verifier cannot compute the
-/// signer salt from the verifier salt.
+/// Uses HKDF-SHA256 with signer_salt as salt, "clave-jwt-salt-derivation"
+/// as input and "verifier" as info. This is a configuration-matching identifier;
+/// the signer salt is public in tokens, not a secret unavailable to verifiers.
 #[cfg(feature = "rust-crypto")]
 pub(crate) fn derive_verifier_salt(signer_salt: &[u8]) -> Vec<u8> {
     use hkdf::Hkdf;
@@ -92,20 +78,6 @@ pub(crate) fn derive_signing_key(base_key: &[u8], signer_salt: &[u8]) -> Vec<u8>
     let mut okm = vec![0u8; base_key.len()];
     Hkdf::<Sha256>::new(Some(signer_salt), base_key)
         .expand(b"clave-jwt-sign", &mut okm)
-        .expect("HKDF expand should not fail");
-    okm
-}
-
-/// Derive a salted verification key from the base key and verifier salt.
-///
-/// `verifier_key = HKDF-SHA256(ikm=base_key, salt=verifier_salt, info="clave-jwt-verify")`
-#[cfg(feature = "rust-crypto")]
-pub(crate) fn derive_verification_key(base_key: &[u8], verifier_salt: &[u8]) -> Vec<u8> {
-    use hkdf::Hkdf;
-    use sha2::Sha256;
-    let mut okm = vec![0u8; base_key.len()];
-    Hkdf::<Sha256>::new(Some(verifier_salt), base_key)
-        .expand(b"clave-jwt-verify", &mut okm)
         .expect("HKDF expand should not fail");
     okm
 }

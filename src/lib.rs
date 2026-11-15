@@ -7,18 +7,18 @@
 
 #![forbid(unsafe_code)]
 //!
-//! ```ignore
+//! ```
 //! use clave::prelude::*;
 //!
 //! // 1. Initialise a crypto backend (optional — auto-picks RustCrypto).
-//! clave::init::<clave::RustCrypto>().unwrap();
+//! // The default backend is initialized automatically.
 //!
 //! // 2. Create a key.
-//! let key = SharedKey::<Hs256>::from(b"my-secret-key-32-bytes!");
+//! let key = SharedKey::<Hs256>::from(b"example-only-key-at-least-32-bytes!");
 //!
 //! // 3. Issue a token.
 //! let token = Token::issue(
-//!     ClaimBuilder::expires_in(3600)
+//!     ClaimBuilder::new().expires_in(3600)
 //!         .subject("user:42")
 //!         .issuer("myapp"),
 //! )
@@ -27,8 +27,8 @@
 //!
 //! // 4. Verify the token.
 //! let result = Token::verify(&token)
-//!     .key(&key)
 //!     .issuer("myapp")
+//!     .key(&key)
 //!     .accept::<NoClaims>()
 //!     .unwrap();
 //!
@@ -48,7 +48,7 @@
 //! ## Crypto backends
 //!
 //! - `rust-crypto` (default) — pure Rust via `hmac`, `ed25519-dalek`, `p256`, etc.
-//! - `aws-lc` — FIPS-grade crypto via AWS-LC (`aws-lc-rs`), auto-selected when enabled
+//! - `aws-lc` — optional crypto via AWS-LC (`aws-lc-rs`), auto-selected when enabled
 //!
 //! ## Feature flags
 //!

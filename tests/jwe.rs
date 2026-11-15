@@ -244,7 +244,7 @@ fn jwe_with_claims() {
 
     let kek = b"0123456789abcdef0123456789abcdef";
 
-    let jwe = Jwe::encrypt(&serde_json::to_vec(&claims).unwrap())
+    let jwe = Jwe::encrypt(serde_json::to_vec(&claims).unwrap())
         .algorithm(KeyManagement::A256Kw)
         .content_encryption(ContentEncryption::A256Gcm)
         .encrypt(kek)

@@ -26,7 +26,7 @@ impl<'a> VerifierBuilder<'a> {
             options: self.options,
             alg_name: key.alg_name(),
             key,
-            expected_kid: key.kid().map(|s| s.to_string()).or(self.key_id_override),
+            expected_kid: self.key_id_override.or_else(|| key.kid().map(|s| s.to_string())),
         }
     }
 
@@ -264,7 +264,7 @@ impl VerificationFinal<'_, '_> {
         // Verify signature via key's verify_data — HMAC goes direct (bypassing backend),
         // asymmetric falls through to backend with pre-parsed key.
         let sig = b64dec(sig_part)?;
-        self.key.verify_data(signing_input.as_bytes(), &sig)?;
+        self.key.verify_data_with_salt(signing_input.as_bytes(), &sig, header.salt.as_deref())?;
 
         // Decode claims
         let claims_bytes = b64dec(claims_part)?;
@@ -340,6 +340,11 @@ impl<R: KeyResolver + ?Sized> ResolverVerificationFinal<'_, R> {
             }
         }
 
+        // Resolved/JWK keys do not carry salt configuration. Do not silently
+        // fall back to the raw base key for a salted token.
+        if header.salt.is_some() {
+            return Err(Error::HeaderValidation("salted tokens require an explicitly configured key".into()));
+        }
         let resolved = self.resolver.resolve(&header.alg, header.kid.as_deref())?;
         if let (Some(header_kid), Some(resolved_kid)) = (header.kid.as_deref(), resolved.kid.as_deref())
             && header_kid != resolved_kid {

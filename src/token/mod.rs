@@ -72,7 +72,7 @@ impl<C> VerifiedToken<C> {
 ///
 /// # Issuing a token
 /// ```ignore
-/// let token = Token::issue(ClaimBuilder::expires_in(3600).subject("alice"))
+/// let token = Token::issue(ClaimBuilder::new().expires_in(3600).subject("alice"))
 ///     .sign(&key)?;
 /// ```
 ///
